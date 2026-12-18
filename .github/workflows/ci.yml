@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  manifest:
+    name: Validate plugin manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          manifest = json.loads(Path(".agents/plugins/marketplace.json").read_text())
+          assert isinstance(manifest["name"], str) and manifest["name"].strip(), "Missing name"
+          plugins = manifest["plugins"]
+          assert isinstance(plugins, list) and plugins, "No plugins"
+          names = [plugin["name"] for plugin in plugins]
+          assert all(isinstance(name, str) and name.strip() for name in names), "Invalid plugin name"
+          assert len(names) == len(set(names)), "Duplicate plugin names"
+          for plugin in plugins:
+              source = plugin["source"]
+              assert isinstance(source, dict), "Missing source"
+              if source.get("source") == "local":
+                  assert Path(source["path"]).is_dir(), "Missing local plugin directory"
+                  path = Path(source["path"]) / ".codex-plugin/plugin.json"
+                  local = json.loads(path.read_text())
+                  assert local["name"] == plugin["name"], "Manifest name mismatch"
+              elif source.get("source") == "url":
+                  assert source["url"].startswith("https://"), "URL must use HTTPS"
+              else:
+                  raise AssertionError("Unsupported source type")
+          print("Plugin manifest validated")
+          PY
